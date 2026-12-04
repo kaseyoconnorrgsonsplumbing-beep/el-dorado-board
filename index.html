@@ -643,6 +643,19 @@ button.u-pin:active{color:var(--accent)}
 .co-st.open{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .co-st.submitted{background:var(--steel);color:#fff}
 .co-st.paid{background:var(--ok);color:#fff}
+.co-vs{display:inline-block;padding:2px 6px;border-radius:var(--radius);font-size:10px;font-weight:700;letter-spacing:.04em;vertical-align:2px;margin-left:4px;border:1px solid transparent}
+.co-vs.none{background:var(--bg);color:var(--muted);border-color:var(--line);border-style:dashed}
+.co-vs.pending{background:#FFF4CC;color:#7A5B00;border-color:#E6C34D}
+.co-vs.appr_open{background:#DCEBFA;color:#1F4E79;border-color:#8DB4E2}
+.co-vs.appr_done{background:#D5F0DC;color:#1E6B34;border-color:#7CC48F}
+.co-vs.done_unappr{background:#FBE0E0;color:#8A1F1F;border-color:#E39A9A}
+.co-vgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.co-vgrid .btn.on{outline:2px solid var(--accent);font-weight:800}
+.co-vsum{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 4px}
+.co-vsum button{text-align:left;padding:8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--card,#fff);font:inherit;cursor:pointer}
+.co-vsum button.on{outline:2px solid var(--accent)}
+.co-vsum b{display:block;font-size:12px}
+.co-vsum span{font-size:11px;color:var(--muted)}
 .co-amt{margin-left:auto;font-weight:800;font-size:14px}
 .co-room{font-size:12px;font-weight:700;color:var(--steel);margin-top:3px}
 .co-desc{font-size:13px;margin-top:2px}
@@ -6066,13 +6079,17 @@ if(document.readyState!=="loading"){ App.start(); }
     coFind:function(roomId, coId){ var r=this.rooms[roomId]; if(!r) return null; var c=(r.cos||[]).filter(function(x){return x.id===coId;})[0]; return c?{room:r,co:c}:null; },
     coCanEdit:function(co){ var u=this.currentUser(); if(!u) return false; if(this.isManager()) return true; return co.byId===u.id && co.status==="open"; },
     _roomLabel:function(r){ return this.areaS()+" "+r.number; },
+    /* Varitec approval status (Kasey 2026-12-04). Stored on each CO as co.vstatus; unset = "Not set". */
+    CO_VSTAT:[["pending","Pending","waiting on Varitec approval"],["appr_open","Approved, not completed",""],["appr_done","Approved, completed",""],["done_unappr","Completed, not approved","contingency"]],
+    _coVLabel:function(v){ var hit=this.CO_VSTAT.filter(function(x){return x[0]===v;})[0]; return hit?hit[1]:"Not set"; },
+    _coVBadge:function(v){ var ok=this.CO_VSTAT.some(function(x){return x[0]===v;}); return '<span class="co-vs '+(ok?esc(v):"none")+'">'+esc(this._coVLabel(v))+'</span>'; },
     _coStatusBadge:function(s){ var lab={open:"Open",submitted:"Submitted",paid:"Paid"}[s]||"Open"; return '<span class="co-st '+esc(s||"open")+'">'+lab+'</span>'; },
     _coCard:function(it){
       var co=it.co, mgr=this.isManager(), c=this.coCalc(co);
       var txt=String(co.desc||""); if(txt.length>110) txt=txt.slice(0,108)+"…";
       var right=mgr?(c.total==null?'<span class="muted">markup not set</span>':money(c.total)):(+co.hours||0)+' hr';
       return '<div class="co-card" data-action="x_coview" data-room="'+esc(it.roomId)+'" data-co="'+esc(co.id)+'">'+
-        '<div class="co-top"><span class="co-num">'+esc(co.num||"CO")+'</span>'+this._coStatusBadge(co.status)+
+        '<div class="co-top"><span class="co-num">'+esc(co.num||"CO")+'</span>'+this._coStatusBadge(co.status)+this._coVBadge(co.vstatus)+
         '<span class="co-amt">'+right+'</span></div>'+
         '<div class="co-room">'+esc(this._roomLabel(it.room))+'</div>'+
         '<div class="co-desc">'+esc(txt)+'</div>'+
@@ -6090,7 +6107,8 @@ if(document.readyState!=="loading"){ App.start(); }
       var self=this, mgr=this.isManager(), u=this.currentUser();
       var f=this.coFilter||"all";
       var all=this.coList();
-      var list=all.filter(function(it){ return f==="all" || (it.co.status||"open")===f; });
+      var vf=this.coVFilter||"";
+      var list=all.filter(function(it){ return (f==="all" || (it.co.status||"open")===f) && (!vf || (vf==="none"?!self.CO_VSTAT.some(function(x){return x[0]===it.co.vstatus;}):it.co.vstatus===vf)); });
       var out='<div class="wrap">';
       out+='<button class="btn btn-primary btn-block" data-action="x_conew">+ New change order</button>';
       out+='<a class="btn btn-block btn-sm" style="margin-top:8px;display:block;text-align:center;text-decoration:none;color:inherit" href="howto.html#change-orders">&#9654; How-to video (2 min)</a>';
@@ -6100,6 +6118,7 @@ if(document.readyState!=="loading"){ App.start(); }
       var cnt={all:all.length,open:0,submitted:0,paid:0}; all.forEach(function(it){ cnt[it.co.status||"open"]++; });
       out+='<div class="seg" style="margin:10px 0 4px">'+["all","open","submitted","paid"].map(function(k){
         return '<button class="'+(f===k?"on":"")+'" data-action="x_cofilter" data-f="'+k+'">'+({all:"All",open:"Open",submitted:"Submitted",paid:"Paid"}[k])+' ('+cnt[k]+')</button>'; }).join('')+'</div>';
+      out+=this._coVSummary(all, vf);
       if(!list.length){ out+='<div class="empty">No change orders here yet.</div></div>'; return out; }
       var weeks={}, wOrder=[];
       list.forEach(function(it){ var wk=weekStart(it.co.date); if(!weeks[wk]){ weeks[wk]=[]; wOrder.push(wk); } weeks[wk].push(it); });
@@ -6121,6 +6140,16 @@ if(document.readyState!=="loading"){ App.start(); }
       out+='</div>'; return out;
     },
 
+    _coVSummary:function(all, vf){
+      var self=this, mgr=this.isManager(), keys=this.CO_VSTAT.map(function(x){return x[0];}).concat(["none"]), agg={};
+      keys.forEach(function(k){ agg[k]={n:0,tot:0,priced:true}; });
+      all.forEach(function(it){ var k=keys.indexOf(it.co.vstatus)>=0&&it.co.vstatus!=="none"?it.co.vstatus:"none"; var c=self.coCalc(it.co); agg[k].n++; if(c.total==null) agg[k].priced=false; else agg[k].tot+=c.total; });
+      var h='<div class="small muted" style="margin-top:10px;font-weight:700">Varitec status</div><div class="co-vsum">';
+      keys.forEach(function(k){ if(k==="none"&&!agg[k].n) return; var a=agg[k];
+        h+='<button class="'+(vf===k?"on":"")+'" data-action="x_covfilter" data-v="'+k+'">'+self._coVBadge(k)+'<b>'+a.n+' CO'+(a.n===1?"":"s")+(mgr?' · '+(a.priced?money(a.tot):money(a.tot)+"+"):"")+'</b></button>'; });
+      h+='</div>'+(vf?'<button class="btn btn-sm btn-block" data-action="x_covfilter" data-v="">Show all Varitec statuses</button>':"");
+      return h;
+    },
     /* ---------- CO form ---------- */
     _coPreserve:function(){
       var m=this.modal; if(!m || m.type!=="x_coform") return;
@@ -6178,7 +6207,7 @@ if(document.readyState!=="loading"){ App.start(); }
       var fnd=this.coFind(m.roomId, m.coId);
       if(!fnd) return '<div class="modal" data-stop="1"><h3>Change order not found</h3><button class="btn btn-block btn-sm" style="margin-top:10px" data-action="closemodal">Close</button></div>';
       var co=fnd.co, r=fnd.room, mgr=this.isManager(), c=this.coCalc(co);
-      var h='<div class="modal wide" data-stop="1"><h3>'+esc(co.num||"Change order")+' '+this._coStatusBadge(co.status)+'</h3>'+
+      var h='<div class="modal wide" data-stop="1"><h3>'+esc(co.num||"Change order")+' '+this._coStatusBadge(co.status)+this._coVBadge(co.vstatus)+'</h3>'+
         '<div class="small muted" style="text-align:center">'+esc(this._roomLabel(r))+'<br>'+esc(longDate(co.date))+' · '+esc(co.byName||"")+'</div>'+
         '<div class="section-label">Work performed</div><div style="white-space:pre-wrap">'+esc(co.desc||"")+'</div>'+
         '<div class="section-label">Labor</div><div class="co-tline"><span>'+r2(+co.hours||0)+' hr × '+money(c.rate)+'</span><b>'+money(c.labor)+'</b></div>';
@@ -6191,6 +6220,11 @@ if(document.readyState!=="loading"){ App.start(); }
       h+='<div class="co-totals"><div class="co-tline"><span>Material (cost)</span><b>'+money(c.matCost)+'</b></div>'+
         (mgr?'<div class="co-tline"><span>Material billed</span><b>'+(c.matSell==null?'markup not set':money(c.matSell))+'</b></div><div class="co-tline big"><span>Total</span><b>'+(c.total==null?'—':money(c.total))+'</b></div>':'')+'</div>';
       if(co.submittedTs) h+='<div class="small muted">Submitted '+esc(fmtDateTime(co.submittedTs))+(co.paidTs?' · Paid '+esc(fmtDateTime(co.paidTs)):'')+'</div>';
+      if(mgr){
+        var vs=co.vstatus||"";
+        h+='<div class="section-label">Varitec status</div><div class="co-vgrid">'+this.CO_VSTAT.map(function(x){ return '<button class="btn btn-sm'+(vs===x[0]?' on':'')+'" data-action="x_covstatus" data-v="'+x[0]+'">'+esc(x[1])+(x[2]?'<br><span class="small muted">'+esc(x[2])+'</span>':'')+'</button>'; }).join('')+'</div>'+
+          (co.vstatusTs?'<div class="small muted" style="margin-top:4px">Set '+esc(fmtDateTime(co.vstatusTs))+(co.vstatusBy?' by '+esc(co.vstatusBy):'')+'</div>':'');
+      }
       if(this.coCanEdit(co)) h+='<button class="btn btn-block" style="margin-top:10px" data-action="x_coedit">Edit</button>';
       if(mgr){
         var s=co.status||"open";
@@ -6355,6 +6389,15 @@ if(document.readyState!=="loading"){ App.start(); }
           this.closeModal(); this.toast("Deleted"); this.render(); return;
         }
         case "x_cofilter": this.coFilter=t.getAttribute("data-f"); this.render(); return;
+        case "x_covfilter": { var nv=t.getAttribute("data-v")||""; this.coVFilter=(this.coVFilter===nv?"":nv); this.render(); return; }
+        case "x_covstatus": {
+          if(!m||!this.isManager()) return; var fv=this.coFind(m.roomId,m.coId); if(!fv) return;
+          var nvs=t.getAttribute("data-v"); if(!this.CO_VSTAT.some(function(x){return x[0]===nvs;})) return;
+          if(fv.co.vstatus===nvs) return;
+          var cu=this.currentUser();
+          fv.co.vstatus=nvs; fv.co.vstatusTs=Date.now(); fv.co.vstatusBy=cu?cu.name:"";
+          this._coSaveRoom(fv.room,"co_vstatus",fv.co.num+" → "+this._coVLabel(nvs)); this.toast(fv.co.num+": "+this._coVLabel(nvs)); this.render(); return;
+        }
         case "x_coexport": {
           if(!this.isManager()) return;
           var mm={type:"x_coexport", wk:t.getAttribute("data-wk"), sel:{}, photos:true, markSub:true};
