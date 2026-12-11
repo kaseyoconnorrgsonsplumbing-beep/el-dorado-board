@@ -38,6 +38,9 @@ window.ED_CONFIG = {
   logCollection: "eldorado_log",
   // Material requests (plumbers request, office fulfills)
   materialsCollection: "eldorado_materials",
+  // Pricebook search (ServiceTitan pricebook via rgdashboard) for change order
+  // material lines and material requests: part name, picture and our cost.
+  pricebookApi: "https://rgdashboard.netlify.app/api/job-app-pricebook",
   // Firebase Storage folder for room photos
   storageFolder: "eldorado",
   // Job label shown until you set one in Config
