@@ -365,6 +365,41 @@ body.scrolled .summary.stick .stat-row{max-height:0;margin-top:0}
 .pin-in:focus{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
 .modal.wide{max-width:560px;text-align:left}
 .modal.wide h3{text-align:center}
+/* pricebook picker (12/11) */
+.pb-bg{position:fixed;inset:0;background:rgba(20,24,28,.6);z-index:60;display:flex;justify-content:center;align-items:flex-start;padding:16px;overflow-y:auto}
+.pb-box{background:#fff;border-radius:var(--radius);width:100%;max-width:640px;padding:14px;margin:auto 0;text-align:left}
+.pb-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:16px}
+.pb-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-top:8px}
+.pb-item{display:flex;flex-direction:column;align-items:stretch;text-align:left;background:#fff;border:1px solid var(--hairline);border-radius:10px;padding:8px;cursor:pointer;font:inherit;color:inherit}
+.pb-item:hover,.pb-item:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(47,125,79,.15)}
+.pb-img{width:100%;height:120px;object-fit:contain;background:#f6f7f8;border-radius:8px}
+.pb-noimg{width:100%;height:120px;display:flex;align-items:center;justify-content:center;background:#f6f7f8;border-radius:8px;color:#9aa3ab;font-size:12px}
+.pb-name{font-weight:700;font-size:13px;margin-top:6px;line-height:1.25}
+.pb-meta{font-size:11px;color:#6b747c;margin-top:3px}
+.pb-cost{font-weight:800;font-size:14px;margin-top:4px}
+.btn-pb{display:inline-flex;align-items:center;gap:6px}
+/* bigger change order form with part pictures (12/11) */
+.modal.wide.co-big{max-width:780px;padding:20px}
+.co-big .in{font-size:15px}
+.co-mrow{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--hairline);border-radius:10px;padding:8px;margin-top:8px;background:#fbfbfc}
+.co-mpic{flex:0 0 76px;width:76px;height:76px;border-radius:8px;background:#f0f2f4;border:1px dashed #c9cfd5;display:flex;align-items:center;justify-content:center;font-size:11px;color:#6b747c;text-align:center;cursor:pointer;overflow:hidden;padding:0}
+.co-mpic img{width:100%;height:100%;object-fit:contain;background:#fff}
+.co-mmain{flex:1;min-width:0}
+.co-msub{font-size:11px;color:#6b747c;margin-top:3px}
+.co-mnums{display:flex;gap:8px;align-items:flex-end;margin-top:6px;flex-wrap:wrap}
+.co-mnums label{font-size:11px;font-weight:700;color:#6b747c;display:flex;flex-direction:column;gap:2px}
+.co-mnums .co-mline{margin-left:auto;font-weight:800;font-size:14px;align-self:center}
+.co-btns{display:flex;gap:8px;margin-top:8px}
+.co-btns .btn{flex:1}
+.co-vth{width:44px;height:44px;object-fit:contain;border-radius:6px;border:1px solid var(--hairline);background:#fff;vertical-align:middle;margin-right:8px;cursor:zoom-in}
+.mi-pbth{width:36px;height:36px;object-fit:contain;border-radius:6px;border:1px solid var(--hairline);background:#fff;flex:0 0 36px;cursor:zoom-in}
+.mat-item .mi-pbth{margin-right:6px}
+@media (max-width:520px){
+  .co-mpic{flex-basis:58px;width:58px;height:58px}
+  .modal.wide.co-big{padding:14px}
+  .mat-row{flex-wrap:wrap}
+  .mat-row .md2{flex:1 1 100% !important;order:-1}
+}
 .modal .msg{font-size:12px;font-weight:600;border-radius:var(--radius);padding:8px 10px;margin-top:8px}
 .modal .msg.err{background:#fbeae8;color:var(--error)}
 .modal .msg.ok{background:#e7f2ec;color:var(--ok)}
@@ -690,6 +725,54 @@ button.u-pin:active{color:var(--accent)}
 "use strict";
 
 var CFG = window.ED_CONFIG || {};
+
+/* Pricebook picker (Kasey 12/11): search the ServiceTitan pricebook (through rgdashboard) and pick a part,
+   with its picture. Lives in its own overlay above the modal, so modal re-renders don't touch it. */
+var PB={
+  seq:0, items:[], t:null,
+  open:function(opts){
+    this.close(); var self=this; this.opts=opts||{}; this.items=[];
+    var ov=document.createElement("div"); ov.className="pb-bg"; ov.id="pbPick";
+    ov.innerHTML='<div class="pb-box"><div class="pb-head"><b>'+esc(this.opts.title||"Pick from the pricebook")+'</b><button type="button" class="icon-btn" data-pb="x" aria-label="Close">&times;</button></div>'+
+      '<input class="in" id="pbQ" placeholder="Search: delta metered faucet, 1/2 supply, Ferguson #…" autocomplete="off" value="'+esc(this.opts.q||"")+'">'+
+      '<div class="small muted" id="pbSt" style="margin-top:6px">Type at least 2 letters. Tap a part to use it.</div><div class="pb-list" id="pbList"></div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener("click",function(e){
+      e.stopPropagation();
+      if(e.target===ov || (e.target.closest && e.target.closest('[data-pb="x"]'))){ self.close(); return; }
+      var b=e.target.closest && e.target.closest(".pb-item"); if(!b) return;
+      var it=self.items[+b.getAttribute("data-i")]; if(!it) return;
+      var cb=self.opts.onPick; self.close(); if(cb) cb(it);
+    });
+    var q=ov.querySelector("#pbQ");
+    q.addEventListener("input",function(e){ e.stopPropagation(); clearTimeout(self.t); self.t=setTimeout(function(){ self.search(q.value); },300); });
+    q.addEventListener("keydown",function(e){ e.stopPropagation(); if(e.key==="Escape") self.close(); if(e.key==="Enter"){ clearTimeout(self.t); self.search(q.value); } });
+    if(this.opts.q) this.search(this.opts.q);
+    setTimeout(function(){ try{ q.focus(); }catch(_){} },60);
+  },
+  close:function(){ clearTimeout(this.t); this.seq++; var o=document.getElementById("pbPick"); if(o) o.remove(); },
+  search:function(q){
+    var self=this, my=++this.seq, st=document.getElementById("pbSt"), list=document.getElementById("pbList");
+    q=String(q||"").trim();
+    if(q.length<2){ if(st) st.textContent="Type at least 2 letters. Tap a part to use it."; if(list) list.innerHTML=""; return; }
+    if(!CFG.pricebookApi){ if(st) st.textContent="Pricebook isn't hooked up (config.js pricebookApi)."; return; }
+    if(st) st.textContent="Searching the pricebook…";
+    fetch(CFG.pricebookApi+"?q="+encodeURIComponent(q),{mode:"cors",cache:"no-store"}).then(function(r){ return r.json(); }).then(function(j){
+      if(my!==self.seq) return;
+      if(!j||!j.ok) throw new Error((j&&j.error)||"search failed");
+      self.items=j.items||[];
+      if(st) st.textContent=self.items.length?(self.items.length+" part"+(self.items.length===1?"":"s")+" — tap one to use it. Not here? Close this and type it in."):"Nothing in the pricebook matches. Try fewer words, or close this and type it in.";
+      if(list) list.innerHTML=self.items.map(function(it,i){
+        return '<button type="button" class="pb-item" data-i="'+i+'">'+
+          (it.img?'<img class="pb-img" src="'+esc(it.img)+'" alt="" loading="lazy" onerror="this.outerHTML=\'<div class=&quot;pb-noimg&quot;>No picture</div>\'">':'<div class="pb-noimg">No picture</div>')+
+          '<div class="pb-name">'+esc(it.name||it.code)+'</div>'+
+          '<div class="pb-meta">'+esc(it.code||"")+(it.fergusonNo?' · Ferguson '+esc(it.fergusonNo):'')+'</div>'+
+          (self.opts.showCost&&it.cost!=null?'<div class="pb-cost">$'+(+it.cost).toFixed(2)+' <span class="pb-meta">our cost</span></div>':'')+
+          '</button>';
+      }).join("");
+    }).catch(function(){ if(my===self.seq && st) st.textContent="Couldn't reach the pricebook. Check signal, or type the part in by hand."; });
+  }
+};
 var DEFAULT_PID = "p_eldorado"; // the migrated original project; legacy rows (no projectId) belong here
 
 /* ---------- tiny helpers ---------- */
@@ -2226,9 +2309,11 @@ var App = {
     rows.forEach(function(r,i){
       var rid=r.rid||"";
       var phs=(phMap&&phMap[rid])||[];
-      h+='<div class="row-2" style="margin-top:6px;gap:6px"><input type="number" min="1" inputmode="numeric" class="in mq" data-i="'+i+'" data-rid="'+esc(rid)+'" style="flex:0 0 56px" placeholder="Qty" value="'+esc(String(r.qty||""))+'">'+
+      h+='<div class="row-2 mat-row" style="margin-top:6px;gap:6px"><input type="number" min="1" inputmode="numeric" class="in mq" data-i="'+i+'" data-rid="'+esc(rid)+'" style="flex:0 0 56px" placeholder="Qty" value="'+esc(String(r.qty||""))+'">'+
         '<select class="in mu" data-i="'+i+'" style="flex:0 0 64px;padding-left:6px;padding-right:6px"><option value="each"'+(r.unit!=="ft"?' selected':'')+'>each</option><option value="ft"'+(r.unit==="ft"?' selected':'')+'>ft</option></select>'+
-        '<input class="in md2" data-i="'+i+'" placeholder="Item (e.g. 1/2&quot; copper 90s)" value="'+esc(r.desc||"")+'" style="flex:1;min-width:0">'+
+        (r.img?'<img class="mi-pbth" src="'+esc(r.img)+'" alt="" data-action="viewphoto" data-url="'+esc(r.img)+'">':'')+
+        '<input class="in md2" data-i="'+i+'" data-img="'+esc(r.img||"")+'" placeholder="Item (e.g. 1/2&quot; copper 90s)" value="'+esc(r.desc||"")+'" style="flex:1;min-width:0">'+
+        '<button type="button" class="mip-btn" data-action="matpb" data-i="'+i+'" title="Pick from pricebook"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg></button>'+
         '<label class="mip-btn'+(phs.length?' has':'')+'" title="Add a photo of this item">'+cam+
           '<input type="file" accept="image/*" class="mip" data-rid="'+esc(rid)+'" multiple style="display:none"></label>'+
         (rows.length>1?'<button class="icon-btn danger" data-action="matlinedel" data-i="'+i+'">&times;</button>':'')+'</div>';
@@ -4491,7 +4576,7 @@ var App = {
         // items
         body+='<div class="section-label">Items</div>';
         if(m.editing){
-          var erows=(m.f&&m.f.items)||(mr.items||[]).map(function(it){return {qty:it.qty,desc:it.desc,rid:it.id};});
+          var erows=(m.f&&m.f.items)||(mr.items||[]).map(function(it){return {qty:it.qty,desc:it.desc,img:it.img||"",rid:it.id};});
           body+='<div class="field" style="margin-top:6px"><label class="lbl">PO # (change it to whatever you need)</label>'+
             '<input class="in" id="matPoEdit" value="'+esc((m.f&&m.f.po!==undefined)?m.f.po:(mr.po||""))+'" placeholder="e.g. '+esc(this.poInitials(mr.byName)||"KO")+'-12345678"></div>';
           body+=this._matRowsHtml(erows,(m.f&&m.f.phMap)||{});
@@ -4500,7 +4585,7 @@ var App = {
             '<button class="btn btn-primary btn-block" style="margin-top:8px" data-action="matsavelines"'+(m.pending?' disabled':'')+'>'+(m.pending?'Photo uploading&hellip;':'Save changes')+'</button>';
         } else {
           (mr.items||[]).forEach(function(it){
-            body+='<div class="mat-item"><span class="mi-qty">'+esc(String(it.qty||""))+' '+(it.unit==="ft"?"ft":"ea")+'</span><span class="mi-desc">'+esc(it.desc||"")+'</span></div>';
+            body+='<div class="mat-item"><span class="mi-qty">'+esc(String(it.qty||""))+' '+(it.unit==="ft"?"ft":"ea")+'</span><span class="mi-desc">'+(it.img?'<img class="mi-pbth" src="'+esc(it.img)+'" alt="" data-action="viewphoto" data-url="'+esc(it.img)+'" style="vertical-align:middle">':'')+esc(it.desc||"")+'</span></div>';
             if(it.photos&&it.photos.length){ body+='<div class="mi-ths" style="margin:3px 0 2px 43px">'+it.photos.map(function(p){ return '<img class="mi-th" src="'+esc(p.url)+'" alt="" data-action="viewphoto" data-url="'+esc(p.url)+'">'; }).join('')+'</div>'; }
           });
           if(mr.other){
@@ -5059,6 +5144,17 @@ var App = {
         this._matPreserve();
         var rowsA=this.modal.f.items||[]; rowsA.push({qty:"",desc:"",rid:uid("mi")});
         this.modal.f.items=rowsA; this.render(); break;
+      case "matpb":
+        if(!this.modal) break;
+        this._matPreserve();
+        var rowsPb=this.modal.f.items||(this.modal.f.items=[]), ixPb=+t.getAttribute("data-i"), mPb=this.modal, selfPb=this;
+        if(!rowsPb[ixPb]) break;
+        PB.open({title:"Pick a part — pricebook", q:String(rowsPb[ixPb].desc||"").trim(), onPick:function(it){
+          if(selfPb.modal!==mPb) return;
+          var rw=rowsPb[ixPb]; rw.desc=(it.name||it.code)+(it.code?" ("+it.code+")":""); rw.img=it.img||""; if(!String(rw.qty||"").trim()) rw.qty="1";
+          selfPb.render();
+        }});
+        break;
       case "matlinedel":
         if(!this.modal) break;
         this._matPreserve();
@@ -5070,7 +5166,7 @@ var App = {
         if(this.modal.pending){ this.modal.msg={t:"err",m:"Photos are still uploading — one moment."}; this.render(); break; }
         this._matPreserve();
         var phMS=(this.modal.f&&this.modal.f.phMap)||{};
-        var rowsC=this._matReadRows().map(function(r){ return {rid:r.rid, qty:String(r.qty||"").trim()||"1", unit:(r.unit==="ft"?"ft":"each"), desc:String(r.desc||"").trim()}; }).filter(function(r){ return r.desc; });
+        var rowsC=this._matReadRows().map(function(r){ return {rid:r.rid, qty:String(r.qty||"").trim()||"1", unit:(r.unit==="ft"?"ft":"each"), desc:String(r.desc||"").trim(), img:r.img||""}; }).filter(function(r){ return r.desc; });
         var mOther=String((this.modal.f&&this.modal.f.other)||"").trim();
         var mDelV=(this.modal.f&&this.modal.f.deliverTo)==="office"?"office":"project";
         if(!rowsC.length && !mOther){ this.modal.msg={t:"err",m:"Add at least one item (or something under Other / equipment)."}; this.render(); break; }
@@ -5080,7 +5176,7 @@ var App = {
           byId:uMs.id, byName:uMs.name, byCompany:uMs.company||"",
           po:this.poInitials(uMs.name)+(jnP?"-"+jnP:""), status:"new",
           deliverTo:mDelV, other:mOther,
-          items:rowsC.map(function(r){ return {id:r.rid||uid("mi"),qty:r.qty,unit:(r.unit==="ft"?"ft":"each"),desc:r.desc,photos:phMS[r.rid]||[]}; }), notes:[], photos:[] };
+          items:rowsC.map(function(r){ var o={id:r.rid||uid("mi"),qty:r.qty,unit:(r.unit==="ft"?"ft":"each"),desc:r.desc,photos:phMS[r.rid]||[]}; if(r.img) o.img=r.img; return o; }), notes:[], photos:[] };
         Store.saveMaterial(mrec);
         this.logEvent("mat_new","Requested material — "+mrec.items.length+" item"+(mrec.items.length===1?"":"s")+" ("+mrec.po+")");
         this.toast("Request sent to the office");
@@ -5093,7 +5189,7 @@ var App = {
         var mrE=this.materials[this.modal.mid]; if(!mrE||!this.canEditMat(mrE)) break;
         this.modal.editing=true;
         var phME0={}; (mrE.items||[]).forEach(function(it){ phME0[it.id]=(it.photos||[]).slice(); });
-        var erows0=(mrE.items||[]).map(function(it){return {qty:it.qty,unit:it.unit||"each",desc:it.desc,rid:it.id};});
+        var erows0=(mrE.items||[]).map(function(it){return {qty:it.qty,unit:it.unit||"each",desc:it.desc,img:it.img||"",rid:it.id};});
         if(!erows0.length) erows0=[{qty:"",desc:"",rid:uid("mi")}];
         this.modal.f={items:erows0, phMap:phME0, deliverTo:mrE.deliverTo||"project", other:mrE.other||"", po:mrE.po||"", note:(el("matNote")?el("matNote").value:"")};
         this.render(); break;
@@ -5102,10 +5198,10 @@ var App = {
         if(this.modal.pending){ this.modal.msg={t:"err",m:"Photos are still uploading — one moment."}; this.render(); break; }
         this._matPreserve();
         var phMSv=(this.modal.f&&this.modal.f.phMap)||{};
-        var rowsD=this._matReadRows().map(function(r){ return {rid:r.rid, qty:String(r.qty||"").trim()||"1", unit:(r.unit==="ft"?"ft":"each"), desc:String(r.desc||"").trim()}; }).filter(function(r){ return r.desc; });
+        var rowsD=this._matReadRows().map(function(r){ return {rid:r.rid, qty:String(r.qty||"").trim()||"1", unit:(r.unit==="ft"?"ft":"each"), desc:String(r.desc||"").trim(), img:r.img||""}; }).filter(function(r){ return r.desc; });
         var mOtherE=String((this.modal.f&&this.modal.f.other)||"").trim();
         if(!rowsD.length && !mOtherE){ this.modal.msg={t:"err",m:"Keep at least one item (or something under Other / equipment)."}; this.render(); break; }
-        mrS.items=rowsD.map(function(r){ return {id:r.rid||uid("mi"),qty:r.qty,unit:r.unit,desc:r.desc,photos:phMSv[r.rid]||[]}; });
+        mrS.items=rowsD.map(function(r){ var o={id:r.rid||uid("mi"),qty:r.qty,unit:r.unit,desc:r.desc,photos:phMSv[r.rid]||[]}; if(r.img) o.img=r.img; return o; });
         var poNew=String((this.modal.f&&this.modal.f.po)||"").trim(); if(poNew) mrS.po=poNew;
         mrS.other=mOtherE;
         mrS.deliverTo=(this.modal.f&&this.modal.f.deliverTo)==="office"?"office":"project";
@@ -5532,7 +5628,7 @@ var App = {
   _matReadRows:function(){
     var rows=[]; var qs=document.querySelectorAll(".modal .mq"); var ds=document.querySelectorAll(".modal .md2"); var us=document.querySelectorAll(".modal .mu");
     for(var i=0;i<Math.max(qs.length,ds.length);i++){
-      rows.push({qty:qs[i]?qs[i].value:"", unit:(us[i]&&us[i].value==="ft")?"ft":"each", desc:ds[i]?ds[i].value:"", rid:(qs[i]&&qs[i].getAttribute("data-rid"))||uid("mi")});
+      rows.push({qty:qs[i]?qs[i].value:"", unit:(us[i]&&us[i].value==="ft")?"ft":"each", desc:ds[i]?ds[i].value:"", img:(ds[i]&&ds[i].getAttribute("data-img"))||"", rid:(qs[i]&&qs[i].getAttribute("data-rid"))||uid("mi")});
     }
     if(!rows.length && this.modal && this.modal.f && this.modal.f.items) rows=this.modal.f.items.slice();
     return rows;
@@ -6058,7 +6154,7 @@ if(document.readyState!=="loading"){ App.start(); }
         var unit=mult==null?null:r2(c*mult);
         var ext=unit==null?null:r2(unit*q);
         matCost+=c*q; if(ext!=null) matSell+=ext;
-        return {qty:q, desc:m.desc, cost:c, unit:unit, ext:ext};
+        return {qty:q, desc:m.desc, cost:c, unit:unit, ext:ext, img:m.img||"", code:m.code||""};
       });
       matCost=r2(matCost); matSell=r2(matSell);
       return {rate:rate, labor:labor, lines:lines, matCost:matCost, matSell:priced?matSell:null, total:priced?r2(labor+matSell):null, priced:priced};
@@ -6160,7 +6256,8 @@ if(document.readyState!=="loading"){ App.start(); }
       var h=el("coHrs"); if(h) f.hours=h.value;
       var rows=[]; var qs=document.querySelectorAll(".co-q");
       for(var i=0;i<qs.length;i++){ var ix=qs[i].getAttribute("data-i");
-        rows.push({id:qs[i].getAttribute("data-id")||uid("cm"), qty:qs[i].value, desc:(document.querySelector('.co-d[data-i="'+ix+'"]')||{}).value||"", cost:(document.querySelector('.co-c[data-i="'+ix+'"]')||{}).value||""}); }
+        rows.push({id:qs[i].getAttribute("data-id")||uid("cm"), qty:qs[i].value, desc:(document.querySelector('.co-d[data-i="'+ix+'"]')||{}).value||"", cost:(document.querySelector('.co-c[data-i="'+ix+'"]')||{}).value||"",
+          pb:qs[i].getAttribute("data-pb")||"", code:qs[i].getAttribute("data-code")||"", fn:qs[i].getAttribute("data-fn")||"", img:qs[i].getAttribute("data-img")||""}); }
       if(qs.length) f.mats=rows;
     },
     _coTotalsHtml:function(f){
@@ -6177,21 +6274,32 @@ if(document.readyState!=="loading"){ App.start(); }
     _coFormHtml:function(m){
       var f=m.f||{}, self=this, rooms=this.roomList();
       var mats=(f.mats&&f.mats.length)?f.mats:[{id:uid("cm"),qty:"",desc:"",cost:""}];
-      var h='<div class="modal wide" data-stop="1"><h3>'+(m.editId?'Edit change order':'New change order')+'</h3>';
+      var h='<div class="modal wide co-big" data-stop="1"><h3>'+(m.editId?'Edit change order':'New change order')+'</h3>';
       h+='<div class="field"><label class="lbl">'+esc(this.areaS())+'</label><select class="in" id="coRoom"'+(m.editId?' disabled':'')+'>'+
         rooms.map(function(r){ return '<option value="'+esc(r.id)+'"'+(r.id===f.roomId?' selected':'')+'>'+esc(self._roomLabel(r))+'</option>'; }).join('')+'</select></div>';
       h+='<div class="row-2"><div class="field"><label class="lbl">Date of work</label><input type="date" class="in" id="coDate" value="'+esc(f.date||todayISO())+'"></div>'+
         '<div class="field"><label class="lbl">Labor hours @ '+money(f.rate||this.coRate())+'</label><input type="number" min="0" step="0.25" inputmode="decimal" class="in co-live" id="coHrs" placeholder="e.g. 1.5" value="'+esc(String(f.hours==null?"":f.hours))+'"></div></div>';
       h+='<div class="field"><label class="lbl">What did you do?</label><textarea class="in" id="coDesc" rows="3" placeholder="e.g. Replaced corroded 1/2&quot; angle stop and supply at lav 2 — not on the checklist">'+esc(f.desc||"")+'</textarea></div>';
-      h+='<label class="lbl">Material used (your cost)</label>';
+      h+='<label class="lbl">Material used (your cost)</label>'+
+        '<div class="small muted" style="margin-top:2px">Tap <b>Pricebook</b> to find the part with its picture and cost, or type a part that isn\'t in it.</div>';
       mats.forEach(function(r,i){
-        h+='<div class="row-2" style="margin-top:6px;gap:6px">'+
-          '<input type="number" min="0" step="any" inputmode="decimal" class="in co-q co-live" data-i="'+i+'" data-id="'+esc(r.id||"")+'" style="flex:0 0 54px" placeholder="Qty" value="'+esc(String(r.qty==null?"":r.qty))+'">'+
-          '<input class="in co-d" data-i="'+i+'" style="flex:1;min-width:0" placeholder="Item" value="'+esc(r.desc||"")+'">'+
-          '<input type="number" min="0" step="0.01" inputmode="decimal" class="in co-c co-live" data-i="'+i+'" style="flex:0 0 80px" placeholder="$ each" value="'+esc(String(r.cost==null?"":r.cost))+'">'+
-          (mats.length>1?'<button class="icon-btn danger" data-action="x_colinedel" data-i="'+i+'">&times;</button>':'')+'</div>';
+        var lineTot=num(r.qty)*num(r.cost);
+        h+='<div class="co-mrow">'+
+          '<button type="button" class="co-mpic" '+(r.img?'data-action="viewphoto" data-url="'+esc(r.img)+'" title="See the picture"><img src="'+esc(r.img)+'" alt="">':'data-action="x_copb" data-i="'+i+'" title="Pick from pricebook">'+'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg>'+'<br>Pricebook')+'</button>'+
+          '<div class="co-mmain">'+
+            '<input class="in co-d" data-i="'+i+'" style="width:100%" placeholder="Item — type it, or tap Pricebook" value="'+esc(r.desc||"")+'">'+
+            (r.code||r.fn?'<div class="co-msub">'+esc(r.code||"")+(r.fn?' · Ferguson '+esc(r.fn):'')+' · from pricebook</div>':'')+
+            '<div class="co-mnums">'+
+              '<label>Qty<input type="number" min="0" step="any" inputmode="decimal" class="in co-q co-live" data-i="'+i+'" data-id="'+esc(r.id||"")+'" data-pb="'+esc(r.pb||"")+'" data-code="'+esc(r.code||"")+'" data-fn="'+esc(r.fn||"")+'" data-img="'+esc(r.img||"")+'" style="width:70px" placeholder="Qty" value="'+esc(String(r.qty==null?"":r.qty))+'"></label>'+
+              '<label>$ each (your cost)<input type="number" min="0" step="0.01" inputmode="decimal" class="in co-c co-live" data-i="'+i+'" style="width:110px" placeholder="$ each" value="'+esc(String(r.cost==null?"":r.cost))+'"></label>'+
+              '<button type="button" class="btn btn-sm btn-pb" data-action="x_copb" data-i="'+i+'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg> Pricebook</button>'+
+              (lineTot>0?'<span class="co-mline">'+money(lineTot)+'</span>':'')+
+              (mats.length>1?'<button type="button" class="icon-btn danger" data-action="x_colinedel" data-i="'+i+'" title="Remove this line">&times;</button>':'')+
+            '</div>'+
+          '</div></div>';
       });
-      h+='<button class="btn btn-sm btn-block" style="margin-top:8px" data-action="x_coline">+ Add material line</button>';
+      h+='<div class="co-btns"><button class="btn btn-sm btn-pb" data-action="x_copbadd"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg> Add from pricebook</button>'+
+        '<button class="btn btn-sm" data-action="x_coline">+ Type in a part</button></div>';
       var phs=f.photos||[];
       h+='<label class="lbl" style="margin-top:10px">Photos (optional)</label>'+
         (phs.length?'<div class="mi-ths">'+phs.map(function(p,i){ return '<span style="position:relative;display:inline-block"><img class="mi-th" src="'+esc(p.url)+'" alt="" data-action="viewphoto" data-url="'+esc(p.url)+'"><button class="icon-btn danger co-phx" data-action="x_cophdel" data-i="'+i+'">&times;</button></span>'; }).join('')+'</div>':'')+
@@ -6213,7 +6321,7 @@ if(document.readyState!=="loading"){ App.start(); }
         '<div class="section-label">Labor</div><div class="co-tline"><span>'+r2(+co.hours||0)+' hr × '+money(c.rate)+'</span><b>'+money(c.labor)+'</b></div>';
       if(c.lines.length){
         h+='<div class="section-label">Material</div><table class="tbl"><tr><th>Qty</th><th>Item</th><th style="text-align:right">Cost</th>'+(mgr?'<th style="text-align:right">Billed</th>':'')+'</tr>';
-        c.lines.forEach(function(l){ h+='<tr><td>'+l.qty+'</td><td>'+esc(l.desc||"")+'</td><td style="text-align:right">'+money(l.cost)+'</td>'+(mgr?'<td style="text-align:right">'+(l.ext==null?'—':money(l.ext))+'</td>':'')+'</tr>'; });
+        c.lines.forEach(function(l){ h+='<tr><td>'+l.qty+'</td><td>'+(l.img?'<img class="co-vth" src="'+esc(l.img)+'" alt="" data-action="viewphoto" data-url="'+esc(l.img)+'">':'')+esc(l.desc||"")+(l.code?' <span class="small muted">'+esc(l.code)+'</span>':'')+'</td><td style="text-align:right">'+money(l.cost)+'</td>'+(mgr?'<td style="text-align:right">'+(l.ext==null?'—':money(l.ext))+'</td>':'')+'</tr>'; });
         h+='</table>';
       }
       if(co.photos&&co.photos.length) h+='<div class="mi-ths" style="margin-top:8px">'+co.photos.map(function(p){ return '<img class="mi-th" src="'+esc(p.url)+'" alt="" data-action="viewphoto" data-url="'+esc(p.url)+'">'; }).join('')+'</div>';
@@ -6337,6 +6445,18 @@ if(document.readyState!=="loading"){ App.start(); }
           this.modal={type:"x_coform", f:{roomId:rid, date:todayISO(), hours:"", desc:"", rate:this.coRate(), mats:[{id:uid("cm"),qty:"",desc:"",cost:""}], photos:[]}, msg:null};
           this.render(); return;
         }
+        case "x_copb": case "x_copbadd": {
+          if(!m||m.type!=="x_coform") return; this._coPreserve(); m.f.mats=(m.f.mats||[]);
+          var pbIx=a==="x_copb"?+t.getAttribute("data-i"):-1, cur=pbIx>=0?m.f.mats[pbIx]:null;
+          PB.open({title:"Pick a part — pricebook", showCost:true, q:cur&&!cur.pb?String(cur.desc||"").trim():"", onPick:function(it){
+            if(self.modal!==m) return;
+            var row={id:uid("cm"), qty:"1", desc:it.name||it.code, cost:it.cost==null?"":String(it.cost), pb:String(it.id||""), code:it.code||"", fn:it.fergusonNo||"", img:it.img||""};
+            if(cur){ row.id=cur.id||row.id; if(num(cur.qty)>0) row.qty=cur.qty; if(it.cost==null) row.cost=cur.cost; m.f.mats[pbIx]=row; }
+            else { var blank=m.f.mats.length===1 && !String(m.f.mats[0].desc||"").trim() && !num(m.f.mats[0].cost); if(blank){ row.id=m.f.mats[0].id||row.id; m.f.mats[0]=row; } else m.f.mats.push(row); }
+            self.render();
+          }});
+          return;
+        }
         case "x_coline": if(!m) return; this._coPreserve(); m.f.mats=(m.f.mats||[]); m.f.mats.push({id:uid("cm"),qty:"",desc:"",cost:""}); this.render(); return;
         case "x_colinedel": if(!m) return; this._coPreserve(); m.f.mats.splice(+t.getAttribute("data-i"),1); if(!m.f.mats.length) m.f.mats.push({id:uid("cm"),qty:"",desc:"",cost:""}); this.render(); return;
         case "x_cophdel": if(!m) return; this._coPreserve(); (m.f.photos||[]).splice(+t.getAttribute("data-i"),1); this.render(); return;
@@ -6345,7 +6465,8 @@ if(document.readyState!=="loading"){ App.start(); }
           if(m.pending){ m.msg={t:"err",m:"Photos are still uploading — one moment."}; this.render(); return; }
           this._coPreserve(); var f=m.f;
           var desc=String(f.desc||"").trim(), hrs=r2(num(f.hours));
-          var mats=(f.mats||[]).map(function(x){ return {id:x.id||uid("cm"), qty:num(x.qty)||(String(x.desc||"").trim()?1:0), desc:String(x.desc||"").trim(), cost:r2(num(x.cost))}; }).filter(function(x){ return x.desc; });
+          var mats=(f.mats||[]).map(function(x){ var o={id:x.id||uid("cm"), qty:num(x.qty)||(String(x.desc||"").trim()?1:0), desc:String(x.desc||"").trim(), cost:r2(num(x.cost))};
+            if(x.pb){ o.pb=String(x.pb); o.code=x.code||""; o.fn=x.fn||""; o.img=x.img||""; } return o; }).filter(function(x){ return x.desc; });
           if(!desc){ m.msg={t:"err",m:"Describe what you did."}; this.render(); return; }
           if(hrs<=0 && !mats.length){ m.msg={t:"err",m:"Add your labor hours or at least one material line."}; this.render(); return; }
           var room=this.rooms[m.editId?m.roomId:f.roomId]; if(!room){ m.msg={t:"err",m:"Pick a "+this.areaS().toLowerCase()+"."}; this.render(); return; }
