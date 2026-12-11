@@ -657,6 +657,9 @@ button.u-pin:active{color:var(--accent)}
 .proj-card .pc-name{font-family:'Barlow Semi Condensed',sans-serif;font-weight:700;font-size:16px}
 .proj-card .pc-sub{font-size:11.5px;color:var(--muted)}
 .proj-card .pc-pct{font-family:'Barlow Semi Condensed',sans-serif;font-weight:700;font-size:15px;color:var(--steel)}
+.proj-card .pc-closed{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#fff;background:#6b7280;border-radius:4px;padding:2px 6px;margin-left:6px}
+.proj-card.closed{opacity:.7}
+.closed-banner{background:#fef3c7;border:1px solid #f59e0b;color:#78350f;border-radius:var(--radius);padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.35}
 .proj-card .pc-cur{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#fff;background:var(--accent);border-radius:4px;padding:2px 6px;margin-left:6px}
 /* ---- install checklist + change orders add-on ---- */
 .ix-head{padding:8px 0 6px;border-bottom:1px solid var(--hairline);margin-bottom:6px}
@@ -1553,6 +1556,13 @@ var App = {
     var r=this.rooms[this._deepRoom];
     if(r){
       var rp=r.projectId||DEFAULT_PID;
+      // a closed job's QR labels stop working for everyone but the office
+      if(this.projClosed(rp) && !this.isOffice()){
+        this._closedDeep=rp; this._deepRoom=null;
+        this.view="overview"; this.roomId=null;
+        try{ history.replaceState(null,"",location.pathname); }catch(e){}
+        return;
+      }
       // a QR label for another job shouldn't drag an assigned user into it
       if(!this.canOpenProject(rp)){ this._deepRoom=null; this.toast("That code is for a project you’re not assigned to"); return; }
       this.projectId = rp; try{ localStorage.setItem("eldorado_project",this.projectId); }catch(e){} this._deepRoom=null;
@@ -1562,7 +1572,7 @@ var App = {
     // a PM or worker can only step into a job the office assigned them to
     if(!this.canOpenProject(pid)){ this.toast("You’re not assigned to that project"); return; }
     this.projectId=pid; try{ localStorage.setItem("eldorado_project",pid); }catch(e){}
-    this.syncConfig(); this.cfgDraft=null; this.view="overview"; this.roomId=null; this.filter="all";
+    this.syncConfig(); this.cfgDraft=null; this._confirmClose=false; this.view="overview"; this.roomId=null; this.filter="all";
     window.scrollTo(0,0); this.render();
   },
   belongsToProject:function(rec){ return (rec && (rec.projectId||DEFAULT_PID)===this.projectId); },
@@ -1598,15 +1608,63 @@ var App = {
      in (e.g. a QR deep link) still sees the list, but can't edit anything. */
   visibleProjects:function(){
     var all=this.projectList(); var s=this.session;
+    if(s && s.role==="admin") return all;
+    all=all.filter(function(p){ return !(p && p.closed); });
     if(!s) return all;
-    if(s.role==="admin") return all;
     var mine=s.projects&&s.projects.length?s.projects:(s.projectId?[s.projectId]:[]);
     if(!mine.length) return all;
     var out=all.filter(function(p){ return mine.indexOf(p.id)>=0; });
-    return out.length?out:all;
+    // only on closed jobs → nothing to show (they get the "project closed" screen)
+    var onlyClosed=!out.length && mine.every(function(id){ return App.projClosed(id); });
+    return out.length?out:(onlyClosed?[]:all);
+  },
+  /* ---- closed projects ----
+     The office can close a job (lost bid, finished, cancelled). A closed
+     project keeps every room, photo and note, but nobody except the office
+     can open it, and its QR labels show a "project closed" screen. */
+  isOffice:function(){ var s=this.session; return !!(s && s.role==="admin"); },
+  projClosed:function(pid){
+    var p=pid ? (this.projects[pid] || (this.config && this.config.id===pid ? this.config : null)) : this.config;
+    return !!(p && p.closed);
+  },
+  /* id of the closed project this person is being kept out of, or null */
+  closedGate:function(){
+    if(this.isOffice()) return null;
+    if(this._closedDeep) return this._closedDeep;
+    if((this.view==="room"||this.view==="roomsheet") && this.roomId && this.rooms[this.roomId]){
+      var rp=this.rooms[this.roomId].projectId||DEFAULT_PID;
+      if(this.projClosed(rp)) return rp;
+    }
+    if(this.config && this.config.closed) return this.config.id;
+    return null;
+  },
+  renderClosed:function(name){
+    var others=this.visibleProjects().length;
+    return '<div class="wrap"><div class="summary"><div class="sub">'+esc(name)+'</div>'+
+      '<div class="big" style="font-size:22px">Project closed</div>'+
+      '<div class="sub">This job has been closed by the office. Its QR codes no longer open it. Check with the office if you think this is a mistake.</div></div>'+
+      (others?'<button class="btn btn-primary btn-block" data-action="closedcontinue">Go to my projects</button>':'')+
+      '<button class="btn btn-block" style="margin-top:8px" data-action="closedlogin">Office log in</button></div>';
+  },
+  setProjectClosed:function(closed){
+    if(!this.config || !this.isOffice()) return;
+    var p=JSON.parse(JSON.stringify(this.config));
+    var who=(this.session&&this.session.name)||"Office";
+    if(closed){ p.closed=true; p.closedTs=Date.now(); p.closedBy=who; }
+    else { p.closed=false; p.reopenedTs=Date.now(); p.reopenedBy=who; }
+    this.config=p;
+    if(this.cfgDraft){ this.cfgDraft.closed=p.closed; if(closed){ this.cfgDraft.closedTs=p.closedTs; this.cfgDraft.closedBy=p.closedBy; } else { this.cfgDraft.reopenedTs=p.reopenedTs; this.cfgDraft.reopenedBy=p.reopenedBy; } }
+    this._confirmClose=false;
+    Store.saveProject(p).then(function(){
+      App.logEvent("config", closed?"Closed the project — QR scan-in turned off":"Reopened the project");
+      App.toast(closed?"Project closed":"Project reopened"); App.render();
+    });
+    this.render();
   },
   canOpenProject:function(pid){
-    var s=this.session; if(!s || s.role==="admin") return true;
+    var s=this.session;
+    if(this.projClosed(pid) && !(s && s.role==="admin")) return false;
+    if(!s || s.role==="admin") return true;
     var mine=s.projects&&s.projects.length?s.projects:(s.projectId?[s.projectId]:[]);
     if(!mine.length) return true;
     return mine.indexOf(pid)>=0;
@@ -3184,6 +3242,17 @@ var App = {
       // still fine to render; cloud may just be empty
     }
     var html="";
+    var gate=this.closedGate();
+    if(gate){
+      var gp=this.projects[gate]||(this.config&&this.config.id===gate?this.config:null);
+      var keepView=this.view, keepCfg=this.config; this.view="closed"; this.config=gp||keepCfg;
+      html += this.renderHeader(); this.view=keepView; this.config=keepCfg;
+      html += this.renderClosed(this.projName(gp));
+      app.innerHTML = html;
+      if(this.modal) this.mountModal();
+      this.renderStatus();
+      return;
+    }
     html += this.renderHeader();
     if(this.view==="overview") html += this.renderOverview();
     else if(this.view==="room") html += this.renderRoom();
@@ -3330,6 +3399,7 @@ var App = {
     var projBar='<button class="proj-bar" data-action="go" data-view="projects"><span class="pb-label">Project</span><span class="pb-name">'+esc(this.projName())+
       (pbTrade&&pbTrade.id!=="custom"?'<span class="trade-badge" style="background:'+esc(pbTrade.color)+'">'+esc(pbTrade.short)+'</span>':'')+'</span>'+
       (nProj>1?'<span class="pb-switch">Switch &#9662;</span>':'')+'</button>';
+    if(this.config.closed) projBar+='<div class="closed-banner"><b>Closed project.</b> Only the office can open it, and its QR codes show a “project closed” screen. Everything is kept. Reopen it in Config.</div>';
     if(rooms.length===0){
       return '<div class="wrap">'+projBar+'<div class="summary"><div class="sub">'+esc(this.projName())+'</div>'+
         '<div class="big">0</div><div class="sub">'+esc(aP.toLowerCase())+' added yet</div></div>'+
@@ -3851,6 +3921,16 @@ var App = {
       out += '<button class="btn btn-sm btn-block" data-action="loadtradetasks">Replace task list with the '+esc(tradeName(curTrade))+' starter list</button>';
     }
     out += '<button class="btn btn-sm" style="margin-top:8px" data-action="go" data-view="projects">Switch project</button>';
+    if(this.isOffice()){
+      out += '<div class="section-label">Close project</div>';
+      if(d.closed){
+        out += '<div class="small muted" style="margin-bottom:6px">Closed'+(d.closedBy?' by '+esc(d.closedBy):'')+(d.closedTs?' on '+esc(new Date(d.closedTs).toLocaleDateString()):'')+'. Crews can’t open it and its QR codes show a “project closed” screen. All data is kept.</div>';
+        out += '<button class="btn btn-sm" data-action="reopenproject">Reopen project</button>';
+      } else {
+        out += '<div class="small muted" style="margin-bottom:6px">For a lost, cancelled or finished job. Nothing is deleted: rooms, photos and notes stay, and the office can still open it. Workers and PMs lose access, and scanning its QR codes shows a “project closed” screen. You can reopen it any time.</div>';
+        out += '<button class="btn btn-sm" data-action="closeproject" style="'+(this._confirmClose?'background:#b91c1c;color:#fff;border-color:#b91c1c':'')+'">'+(this._confirmClose?'Tap again to close this project':'Close project')+'</button>';
+      }
+    }
 
     // Areas
     out += '<div class="section-label">'+esc(aP)+' ('+(this._draftRooms().length)+')</div>';
@@ -4030,15 +4110,17 @@ var App = {
       out+='<div class="empty">You’re not assigned to any project yet — check with the office.</div></div>';
       return out;
     }
+    list=list.filter(function(p){return !p.closed;}).concat(list.filter(function(p){return !!p.closed;}));
     list.forEach(function(p){
       var cur=p.id===self.projectId;
       var pRooms=Object.keys(self.rooms).map(function(k){return self.rooms[k];}).filter(function(r){return (r.projectId||DEFAULT_PID)===p.id;});
       var tpl=p.template||[]; var d=0,t=0; pRooms.forEach(function(r){ var u=roomUnits(tpl,r); d+=u.done; t+=u.total; });
       var pct=t?Math.round(d/t*100):0;
       var tr=tradeById(self.projTrade(p));
-      out+='<button class="proj-card'+(cur?' on':'')+'" data-action="switchproject" data-pid="'+esc(p.id)+'">'+
+      out+='<button class="proj-card'+(cur?' on':'')+(p.closed?' closed':'')+'" data-action="switchproject" data-pid="'+esc(p.id)+'">'+
         '<div class="pc-main"><div class="pc-name">'+esc(self.projName(p))+
         (tr&&tr.id!=="custom"?'<span class="trade-badge" style="background:'+esc(tr.color)+'">'+esc(tr.short)+'</span>':'')+
+        (p.closed?'<span class="pc-closed">Closed</span>':'')+
         (cur?'<span class="pc-cur">Current</span>':'')+'</div>'+
         '<div class="pc-sub">'+(tr?esc(tr.name)+' · ':'')+pRooms.length+' '+esc(((p.areaPlural||"Rooms")).toLowerCase())+' · '+(p.job&&p.job.number?'Job '+esc(p.job.number)+' · ':'')+pct+'% complete</div></div>'+
         '<span class="pc-pct">'+pct+'%</span></button>';
@@ -4978,6 +5060,16 @@ var App = {
         } break;
       case "savenewproject": this.doCreateProject(); break;
       case "switchproject": this.setProject(t.getAttribute("data-pid")); break;
+      case "closeproject":
+        if(!this.isOffice()) break;
+        if(!this._confirmClose){ this._confirmClose=true; this.render(); break; }
+        this.setProjectClosed(true); break;
+      case "reopenproject": if(this.isOffice()) this.setProjectClosed(false); break;
+      case "closedcontinue":
+        this._closedDeep=null; this.roomId=null; this.view="overview";
+        if(this.config && this.config.closed){ var ok=this.visibleProjects(); if(ok.length){ this.setProject(ok[0].id); break; } }
+        this.render(); break;
+      case "closedlogin": this.openLogin(); break;
       /* admin: change a project's trade (relabels; offers to load starter tasks) */
       case "setcfgtrade":
         if(this.isManager() && this.cfgDraft){
