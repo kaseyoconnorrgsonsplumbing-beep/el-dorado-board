@@ -6440,7 +6440,7 @@ if(document.readyState!=="loading"){ App.start(); }
     _oosFormHtml:function(m){
       var aS=this.areaS(), al=aS.toLowerCase();
       return '<div class="modal" data-stop="1"><h3>Add a '+esc(al)+' that’s not on the scope</h3>'+
-        '<div class="small muted" style="margin-bottom:8px">Use this when you do work in a '+esc(al)+' that is not on the checklist. The '+esc(al)+' is marked <b>Not on scope</b>. It has no checklist and does not count toward progress. You can add change orders, photos and notes to it.</div>'+
+        '<div class="small muted" style="margin-bottom:8px">Use this when you do work in a '+esc(al)+' that is not on the checklist. The '+esc(al)+' is marked <b>Not on scope</b>. It has no checklist and does not count toward progress. You can add change orders, photos and notes to it. <a href="howto.html#not-on-scope" style="color:var(--accent);font-weight:700">&#9654; Watch how (1 min)</a></div>'+
         '<div class="field"><label class="lbl">'+esc(aS)+' number or name</label><input class="in" id="oosNum" maxlength="60" placeholder="e.g. 204 or Boys RR by gym" value="'+esc(m.num||"")+'"></div>'+
         (m.msg?'<div class="msg '+esc(m.msg.t)+'">'+esc(m.msg.m)+'</div>':'')+
         '<button class="btn btn-primary btn-block" style="margin-top:10px" data-action="x_oossave">Add '+esc(al)+'</button>'+
