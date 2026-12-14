@@ -62,6 +62,7 @@ textarea.in{min-height:64px;resize:vertical}
 /* Badges */
 .badge{display:inline-block;padding:3px 7px;border-radius:var(--radius);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
 .badge.ada{background:#0d4f8b;color:#fff}
+.badge.oos{background:#b45309;color:#fff}
 .badge.notstarted{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .badge.inprogress{background:var(--accent);color:#fff}
 .badge.complete{background:var(--steel);color:#fff}
@@ -639,6 +640,7 @@ button.u-pin:active{color:var(--accent)}
 .room-tile .tbar{height:4px;background:var(--bg);border:1px solid var(--hairline);border-radius:3px;overflow:hidden;margin-top:3px}
 .room-tile .tbar>span{display:block;height:100%;background:var(--accent)}
 .room-tile .tbar>span.done{background:var(--steel)}
+.room-tile .toos{position:absolute;top:3px;left:3px;font-size:7.5px;font-weight:800;color:#fff;background:#b45309;border-radius:3px;padding:0 3px}
 .room-tile .tada{position:absolute;top:3px;right:3px;font-size:7.5px;font-weight:800;color:#fff;background:#0d4f8b;border-radius:3px;padding:0 3px}
 .ov-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 2px}
 .ov-controls .lbl-mini{font-family:'Barlow Semi Condensed',sans-serif;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -1197,6 +1199,9 @@ function unitNameMap(tpl, rooms){
 }
 function taskUnits(task, room){
   var done=room && room.done ? room.done : {};
+  // a room that is not on the scope of work has no checklist — it only holds
+  // change orders, photos and notes, and never counts toward progress
+  if(room && room.oos) return {done:0,total:0};
   task=effTask(task, room); if(!task) return {done:0,total:0};
   if(task.subs && task.subs.length){
     var d=0; task.subs.forEach(function(s){ if(done[s.id]) d++; });
@@ -3408,7 +3413,8 @@ var App = {
     }
     // aggregate
     var d=0,t=0,complete=0,started=0;
-    rooms.forEach(function(r){ var u=roomUnits(tpl,r); d+=u.done; t+=u.total; var p=roomPct(tpl,r); if(p>=100)complete++; else if(p>0)started++; });
+    var oosN=0;
+    rooms.forEach(function(r){ if(r.oos){ oosN++; return; } var u=roomUnits(tpl,r); d+=u.done; t+=u.total; var p=roomPct(tpl,r); if(p>=100)complete++; else if(p>0)started++; });
     var overall = t? Math.round(d/t*100):0;
 
     var out='<div class="wrap'+this._animClass("overview")+'">'+projBar;
@@ -3418,7 +3424,7 @@ var App = {
       '<div class="big">'+overall+'%</div>'+
       '<div class="pbar lg"><div class="pfill'+(overall>=100?' done':'')+'" style="width:'+overall+'%"></div></div>'+
       '<div class="stat-row">'+
-        '<div class="stat"><div class="n">'+rooms.length+'</div><div class="t">'+esc(aP)+'</div></div>'+
+        '<div class="stat"><div class="n">'+(rooms.length-oosN)+'</div><div class="t">'+esc(aP)+(oosN?' <span style="font-weight:400">(+'+oosN+' not on scope)</span>':'')+'</div></div>'+
         '<div class="stat"><div class="n">'+started+'</div><div class="t">In progress</div></div>'+
         '<div class="stat"><div class="n">'+complete+'</div><div class="t">Complete</div></div>'+
       '</div></div>';
@@ -3486,7 +3492,7 @@ var App = {
         var tp=tt?Math.round(td/tt*100):0;
         out += '<div class="cat-row'+(App.isAdmin()?'" data-action="go" data-view="admin" style="cursor:pointer':'')+'"><div class="cat-head"><span class="cat-name">'+esc(task.name)+'</span><span class="cat-pct">'+tp+'%</span></div>'+
           '<div class="pbar"><div class="pfill'+(tp>=100?' done':'')+'" style="width:'+tp+'%"></div></div>'+
-          '<div class="cat-sub">'+rc+' of '+rooms.length+' '+esc(aP.toLowerCase())+' complete</div></div>';
+          '<div class="cat-sub">'+rc+' of '+(rooms.length-oosN)+' '+esc(aP.toLowerCase())+' complete</div></div>';
       });
     }
 
@@ -3540,7 +3546,10 @@ var App = {
       '<button class="'+(f==="notstarted"?"on":"")+'" data-action="filter" data-f="notstarted">Not started</button>'+
       '<button class="'+(f==="complete"?"on":"")+'" data-action="filter" data-f="complete">Done</button>'+
       '<button class="'+(f==="ada"?"on":"")+'" data-action="filter" data-f="ada">ADA</button>'+
+      (oosN?'<button class="'+(f==="oos"?"on":"")+'" data-action="filter" data-f="oos">Not on scope</button>':'')+
       '</div></div>';
+    // a room the crew found that is not on the scope of work
+    out += '<button class="btn btn-sm btn-block" style="margin:0 0 8px" data-action="x_oosnew">+ Add a '+esc(aS.toLowerCase())+' that’s not on the scope</button>';
 
     // size + sort controls
     var sz=this.cardSize||"md", sm=this.sortMode||"num";
@@ -3560,7 +3569,8 @@ var App = {
       var p=roomPct(tpl,r); var s=roomStatus(p);
       if(f==="all") return true;
       if(f==="ada") return !!r.ada;
-      return s===f;
+      if(f==="oos") return !!r.oos;
+      return !r.oos && s===f;
     });
     shown.sort(function(a,b){
       if(sm==="alpha") return String(a.number).localeCompare(String(b.number),undefined,{sensitivity:"base"});
@@ -3574,16 +3584,18 @@ var App = {
       out += '<div class="rooms-sm">';
       shown.forEach(function(r){ var p=roomPct(tpl,r);
         out += '<button class="room-tile" data-action="openroom" data-room="'+esc(r.id)+'">'+
-          (r.ada?'<span class="tada">ADA</span>':'')+
+          (r.ada?'<span class="tada">ADA</span>':'')+(r.oos?'<span class="toos">NOT ON SCOPE</span>':'')+
           '<div class="tnum">'+esc(r.number)+'</div>'+
+          (r.oos?'<div class="tpct">'+((r.cos||[]).length)+' CO</div></button>':
           '<div class="tbar"><span class="'+(p>=100?'done':'')+'" style="width:'+p+'%"></span></div>'+
-          '<div class="tpct">'+p+'%</div></button>';
+          '<div class="tpct">'+p+'%</div></button>');
       });
       out += '</div>';
     } else if(sz==="lg"){
       out += '<div class="rooms-list">';
       shown.forEach(function(r){
         var p=roomPct(tpl,r); var s=roomStatus(p); var lines='';
+        if(r.oos){ out += App._oosCard(r,true); return; }
         tpl.forEach(function(task){ var tp=taskPct(task,r);
           lines += '<div class="rt-line"><span class="rt-name">'+esc(task.name)+'</span>'+
             '<span class="rt-mini"><span class="rt-fill'+(tp>=100?' done':'')+'" style="width:'+tp+'%"></span></span>'+
@@ -3600,6 +3612,7 @@ var App = {
     } else {
       out += '<div class="rooms-md">';
       shown.forEach(function(r){ var p=roomPct(tpl,r); var s=roomStatus(p);
+        if(r.oos){ out += App._oosCard(r,false); return; }
         out += '<button class="room-card" data-action="openroom" data-room="'+esc(r.id)+'">'+
           '<div class="rtop"><span class="rnum">'+esc(r.number)+'</span><span class="rpct">'+p+'%</span></div>'+
           '<div class="pbar"><div class="pfill'+(p>=100?' done':'')+'" style="width:'+p+'%"></div></div>'+
@@ -3621,6 +3634,11 @@ var App = {
     }
     var tpl=this.template(); var p=roomPct(tpl,room); var s=roomStatus(p);
     var out='<div class="wrap'+this._animClass("room")+'">';
+    if(room.oos){
+      out += '<div class="rb-head"><div class="rnum">'+esc(this.areaS())+' '+esc(room.number)+'</div>'+
+        '<div class="rmeta" style="margin-top:6px">'+(room.ada?'<span class="badge ada">ADA</span>':'')+'<span class="badge oos">Not on scope</span></div>'+
+        '<div class="small muted" style="margin-top:6px">This '+esc(this.areaS().toLowerCase())+' is not on the scope of work. It has no checklist and does not count toward progress. Use it for change orders, photos and notes.</div></div>';
+    } else
     out += '<div class="rb-head"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'+
       '<div><div class="rnum">'+esc(this.areaS())+' '+esc(room.number)+'</div>'+
       '<div class="rmeta" style="margin-top:6px">'+(room.ada?'<span class="badge ada">ADA</span>':'')+
@@ -3642,10 +3660,11 @@ var App = {
 
     // tabs
     var tab=this.tab; if(tab==="schedule"||tab==="map") tab="tasks"; // schedule + map tabs retired
+    if(room.oos && tab==="tasks") tab="extras"; // no checklist on a room that is not on the scope
     var critN=(room.notes||[]).filter(function(n){return n.critical && critLane(n)!=="done";}).length;
     var noteN=(room.notes||[]).filter(function(n){return !n.critical;}).length;
     out += '<div class="tabs">'+
-      '<button class="'+(tab==="tasks"?"on":"")+'" data-action="tab" data-tab="tasks">Tasks</button>'+
+      (room.oos?'':'<button class="'+(tab==="tasks"?"on":"")+'" data-action="tab" data-tab="tasks">Tasks</button>')+
       '<button class="'+(tab==="photos"?"on":"")+'" data-action="tab" data-tab="photos">Photos'+(room.photos&&room.photos.length?" ("+room.photos.length+")":"")+'</button>'+
       '<button class="'+(tab==="notes"?"on":"")+'" data-action="tab" data-tab="notes">Notes'+(noteN?" ("+noteN+")":"")+'</button>'+
       '<button class="'+(tab==="critical"?"on":"")+'" data-action="tab" data-tab="critical">Critical'+(critN?" ("+critN+")":"")+'</button>'+
@@ -3665,6 +3684,14 @@ var App = {
     return out;
   },
 
+  /* overview card for a room that is not on the scope of work */
+  _oosCard:function(r, wide){
+    var nCo=(r.cos||[]).length, nPh=(r.photos||[]).length;
+    return '<button class="room-card'+(wide?' wide':'')+'" data-action="openroom" data-room="'+esc(r.id)+'">'+
+      '<div class="rtop"><span class="rnum">'+(wide?esc(this.areaS())+' ':'')+esc(r.number)+'</span></div>'+
+      '<div class="rmeta">'+(r.ada?'<span class="badge ada">ADA</span>':'')+'<span class="badge oos">Not on scope</span></div>'+
+      '<div class="small muted" style="margin-top:4px;text-align:left">'+nCo+' change order'+(nCo===1?'':'s')+' · '+nPh+' photo'+(nPh===1?'':'s')+'</div></button>';
+  },
   renderTasks:function(room,tpl){
     if(!tpl.length) return '<div class="empty">No tasks defined yet. Add a task template in Config.</div>';
     var opens = this._openTasks || {};
@@ -3951,6 +3978,7 @@ var App = {
           '<span class="rn" style="font-family:\'Barlow Semi Condensed\',sans-serif;font-weight:700;font-size:15px">'+esc(aS)+' '+esc(r.number)+'</span>'+
           '<input type="date" class="in cfg-dl'+(r.deadline?' has-dl':'')+'" data-action="roomdl" data-room="'+esc(r.id)+'" value="'+esc(r.deadline||"")+'" title="Deadline (optional)">'+
           '<label class="toggle"><input type="checkbox" data-action="toggleada" data-room="'+esc(r.id)+'"'+(r.ada?" checked":"")+'> ADA</label>'+
+          '<label class="toggle" title="Not on the scope of work: no checklist, does not count toward progress"><input type="checkbox" data-action="toggleoos" data-room="'+esc(r.id)+'"'+(r.oos?" checked":"")+'> Not on scope</label>'+
           '<button class="icon-btn danger" data-action="delroom" data-room="'+esc(r.id)+'">&times;</button>'+
           '</div>';
       });
@@ -4142,6 +4170,7 @@ var App = {
       '<div class="ps-sub">'+(job.number?'Job '+esc(job.number)+' &middot; ':'')+esc(new Date().toLocaleDateString())+' &middot; '+(showAll?'all tasks':'remaining items only')+'</div></div>';
     var any=false;
     rooms.forEach(function(r){
+      if(r.oos) return; // not on the scope — nothing to punch
       var pct=roomPct(tpl,r);
       if(!showAll && pct>=100) return;
       var blocks='';
@@ -5548,6 +5577,9 @@ var App = {
       case "toggleada":
         var rid2=t.getAttribute("data-room"); var rr=this.rooms[rid2];
         if(rr){ rr.ada=t.checked; Store.saveRoom(rr); } break;
+      case "toggleoos":
+        var ridO=t.getAttribute("data-room"); var rrO=this.rooms[ridO];
+        if(rrO){ rrO.oos=!!t.checked; Store.saveRoom(rrO); this.logEvent("room_scope",this.areaS()+" "+rrO.number+(rrO.oos?" marked not on scope":" marked on scope")); setTimeout(function(){ App.render(); },30); } break;
       case "delroom":
         var rid3=t.getAttribute("data-room"); var rr3=this.rooms[rid3];
         if(rr3 && confirm("Remove "+this.areaS()+" "+rr3.number+"? Its progress, photos and notes will be deleted.")){
@@ -6266,7 +6298,7 @@ if(document.readyState!=="loading"){ App.start(); }
     },
     coFind:function(roomId, coId){ var r=this.rooms[roomId]; if(!r) return null; var c=(r.cos||[]).filter(function(x){return x.id===coId;})[0]; return c?{room:r,co:c}:null; },
     coCanEdit:function(co){ var u=this.currentUser(); if(!u) return false; if(this.isManager()) return true; return co.byId===u.id && co.status==="open"; },
-    _roomLabel:function(r){ return this.areaS()+" "+r.number; },
+    _roomLabel:function(r){ return this.areaS()+" "+r.number+(r.oos?" (not on scope)":""); },
     /* Varitec approval status (Kasey 2026-12-04). Stored on each CO as co.vstatus; unset = "Not set". */
     CO_VSTAT:[["pending","Pending","waiting on Varitec approval"],["appr_open","Approved, not completed",""],["appr_done","Approved, completed",""],["done_unappr","Completed, not approved","contingency"]],
     _coVLabel:function(v){ var hit=this.CO_VSTAT.filter(function(x){return x[0]===v;})[0]; return hit?hit[1]:"Not set"; },
@@ -6368,7 +6400,8 @@ if(document.readyState!=="loading"){ App.start(); }
       var mats=(f.mats&&f.mats.length)?f.mats:[{id:uid("cm"),qty:"",desc:"",cost:""}];
       var h='<div class="modal wide co-big" data-stop="1"><h3>'+(m.editId?'Edit change order':'New change order')+'</h3>';
       h+='<div class="field"><label class="lbl">'+esc(this.areaS())+'</label><select class="in" id="coRoom"'+(m.editId?' disabled':'')+'>'+
-        rooms.map(function(r){ return '<option value="'+esc(r.id)+'"'+(r.id===f.roomId?' selected':'')+'>'+esc(self._roomLabel(r))+'</option>'; }).join('')+'</select></div>';
+        rooms.map(function(r){ return '<option value="'+esc(r.id)+'"'+(r.id===f.roomId?' selected':'')+'>'+esc(self._roomLabel(r))+'</option>'; }).join('')+'</select>'+
+        (m.editId?'':'<button type="button" class="btn btn-sm" style="margin-top:6px" data-action="x_oosnew">'+esc(this.areaS())+' not in the list? Add one that’s not on the scope</button>')+'</div>';
       h+='<div class="row-2"><div class="field"><label class="lbl">Date of work</label><input type="date" class="in" id="coDate" value="'+esc(f.date||todayISO())+'"></div>'+
         '<div class="field"><label class="lbl">Labor hours @ '+money(f.rate||this.coRate())+'</label><input type="number" min="0" step="0.25" inputmode="decimal" class="in co-live" id="coHrs" placeholder="e.g. 1.5" value="'+esc(String(f.hours==null?"":f.hours))+'"></div></div>';
       h+='<div class="field"><label class="lbl">What did you do?</label><textarea class="in" id="coDesc" rows="3" placeholder="e.g. Replaced corroded 1/2&quot; angle stop and supply at lav 2 — not on the checklist">'+esc(f.desc||"")+'</textarea></div>';
@@ -6402,6 +6435,16 @@ if(document.readyState!=="loading"){ App.start(); }
       h+='<button class="btn btn-primary btn-block" style="margin-top:10px" data-action="x_cosubmit"'+(m.pending?' disabled':'')+'>'+(m.pending?'Photo uploading&hellip;':(m.editId?'Save changes':'Save change order'))+'</button>'+
         '<button class="btn btn-block btn-sm" style="margin-top:8px" data-action="closemodal">Cancel</button></div>';
       return h;
+    },
+    /* add a room that is not on the scope of work (any logged-in crew member) */
+    _oosFormHtml:function(m){
+      var aS=this.areaS(), al=aS.toLowerCase();
+      return '<div class="modal" data-stop="1"><h3>Add a '+esc(al)+' that’s not on the scope</h3>'+
+        '<div class="small muted" style="margin-bottom:8px">Use this when you do work in a '+esc(al)+' that is not on the checklist. The '+esc(al)+' is marked <b>Not on scope</b>. It has no checklist and does not count toward progress. You can add change orders, photos and notes to it.</div>'+
+        '<div class="field"><label class="lbl">'+esc(aS)+' number or name</label><input class="in" id="oosNum" maxlength="60" placeholder="e.g. 204 or Boys RR by gym" value="'+esc(m.num||"")+'"></div>'+
+        (m.msg?'<div class="msg '+esc(m.msg.t)+'">'+esc(m.msg.m)+'</div>':'')+
+        '<button class="btn btn-primary btn-block" style="margin-top:10px" data-action="x_oossave">Add '+esc(al)+'</button>'+
+        '<button class="btn btn-block btn-sm" style="margin-top:8px" data-action="x_ooscancel">Cancel</button></div>';
     },
     _coViewHtml:function(m){
       var fnd=this.coFind(m.roomId, m.coId);
@@ -6464,6 +6507,7 @@ if(document.readyState!=="loading"){ App.start(); }
     modalExt:function(m){
       if(m.type==="x_coform") return this._coFormHtml(m);
       if(m.type==="x_coview") return this._coViewHtml(m);
+      if(m.type==="x_oosroom") return this._oosFormHtml(m);
       if(m.type==="x_coexport") return this._coExportHtml(m);
       return '<div class="modal" data-stop="1"><button class="btn btn-block" data-action="closemodal">Close</button></div>';
     },
@@ -6533,9 +6577,32 @@ if(document.readyState!=="loading"){ App.start(); }
         case "x_conew": {
           var u=this.requireEdit(); if(!u) return;
           var rid=t.getAttribute("data-room") || (this.view==="room"?this.roomId:null) || ((this.roomList()[0]||{}).id);
-          if(!rid){ this.toast("Add a "+this.areaS().toLowerCase()+" first"); return; }
+          if(!rid){ this.modal={type:"x_oosroom", num:"", msg:null, thenCo:true}; this.render(); return; }
           this.modal={type:"x_coform", f:{roomId:rid, date:todayISO(), hours:"", desc:"", rate:this.coRate(), mats:[{id:uid("cm"),qty:"",desc:"",cost:""}], photos:[]}, msg:null};
           this.render(); return;
+        }
+        case "x_oosnew": {
+          if(!this.requireEdit()) return;
+          var back=null;
+          if(m && m.type==="x_coform" && !m.editId){ this._coPreserve(); back=m; }
+          this.modal={type:"x_oosroom", num:"", msg:null, back:back}; this.render(); return;
+        }
+        case "x_ooscancel": if(m && m.back){ this.modal=m.back; this.render(); } else this.closeModal(); return;
+        case "x_oossave": {
+          var uO=this.requireEdit(); if(!uO||!m||m.type!=="x_oosroom") return;
+          var numO=String((el("oosNum")||{}).value||"").trim().replace(/\s+/g," "); m.num=numO;
+          if(!numO){ m.msg={t:"err",m:"Type the "+this.areaS().toLowerCase()+" number or name."}; this.render(); return; }
+          var dupO=this.roomList().filter(function(r){ return String(r.number).trim().toLowerCase()===numO.toLowerCase(); })[0];
+          var roomO=dupO;
+          if(dupO && !m.back && !m.thenCo){ this.closeModal(); this.toast(this.areaS()+" "+dupO.number+" is already on this job"); this.tab=dupO.oos?"extras":this.tab; this.go("room",dupO.id); return; }
+          if(!dupO){
+            roomO={id:uid("r"),number:numO,ada:false,oos:true,oosBy:uO.name,oosById:uO.id,oosTs:Date.now(),order:this.roomList().length,projectId:this.projectId,done:{},photos:[],notes:[],schedule:{start:"",target:"",items:[]}};
+            Store.saveRoom(roomO); this.rooms[roomO.id]=roomO;
+            this.logEvent("room_add","Added "+this.areaS()+" "+numO+" (not on scope)");
+          }
+          if(m.back){ m.back.f.roomId=roomO.id; this.modal=m.back; this.toast(dupO?this.areaS()+" "+dupO.number+" is already on this job — picked it":this.areaS()+" "+numO+" added"); this.render(); return; }
+          if(m.thenCo){ this.modal={type:"x_coform", f:{roomId:roomO.id, date:todayISO(), hours:"", desc:"", rate:this.coRate(), mats:[{id:uid("cm"),qty:"",desc:"",cost:""}], photos:[]}, msg:null}; this.render(); return; }
+          this.closeModal(); this.toast(this.areaS()+" "+numO+" added — not on scope"); this.tab="extras"; this.go("room",roomO.id); return;
         }
         case "x_copb": case "x_copbadd": {
           if(!m||m.type!=="x_coform") return; this._coPreserve(); m.f.mats=(m.f.mats||[]);
